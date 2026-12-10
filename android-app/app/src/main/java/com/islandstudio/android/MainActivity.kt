@@ -23,6 +23,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,6 +62,7 @@ private fun IslandSetupScreen(isRustActive: Boolean) {
     var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasNotificationAccess by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
     var isRunning by remember { mutableStateOf(prefs.getBoolean(IslandOverlayService.KEY_SERVICE_RUNNING, false)) }
+    var autoHideGame by remember { mutableStateOf(prefs.getBoolean(IslandOverlayService.KEY_AUTO_HIDE_GAME, true)) }
     var yOffsetDp by remember { mutableFloatStateOf(prefs.getInt(IslandOverlayService.KEY_Y_OFFSET_DP, 8).toFloat()) }
 
     Column(
@@ -115,6 +118,34 @@ private fun IslandSetupScreen(isRustActive: Boolean) {
                 hasNotificationAccess = isNotificationListenerEnabled(context)
             },
         )
+
+        // Auto-Hide in Landscape / Gaming Mode
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF141418))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text("Mode Game (Auto-Hide Landscape)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Otomatis sembunyi saat HP miring/main game. Bisa juga geser atas di pill atau dari notifikasi.", color = Color(0xFFA1A1AA), fontSize = 11.sp)
+            }
+            Switch(
+                checked = autoHideGame,
+                onCheckedChange = {
+                    autoHideGame = it
+                    prefs.edit().putBoolean(IslandOverlayService.KEY_AUTO_HIDE_GAME, it).apply()
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.Black,
+                    checkedTrackColor = Color(0xFF10B981),
+                ),
+            )
+        }
 
         // Notch Y-Offset calibration slider
         Column(

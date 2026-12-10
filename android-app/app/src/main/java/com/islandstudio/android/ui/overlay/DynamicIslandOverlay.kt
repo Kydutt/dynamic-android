@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Calculate
@@ -46,9 +48,9 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -63,10 +65,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +81,7 @@ import com.islandstudio.android.core.IslandNote
 import com.islandstudio.android.core.NoteBlockType
 import com.islandstudio.android.media.MediaPlaybackState
 import com.islandstudio.android.media.MediaStateHolder
+import kotlin.math.abs
 
 private enum class IslandTab { MUSIC, NOTES, APPS }
 private enum class ActiveMiniApp { DOCK, POMODORO, CALCULATOR, LAN_SYNC }
@@ -88,6 +91,7 @@ fun DynamicIslandOverlay(
     coreBridge: CoreEngineBridge,
     isExpanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
+    onManualHide: () -> Unit,
 ) {
     // Keeps Pomodoro countdown running smoothly even when notch is collapsed
     PomodoroTickerEffect()
@@ -95,9 +99,17 @@ fun DynamicIslandOverlay(
     val mediaState by MediaStateHolder.state.collectAsState()
     val pomodoroState by PomodoroStateHolder.state.collectAsState()
     var activeTab by remember { mutableStateOf(IslandTab.MUSIC) }
+    // Swipe left/right dismisses compact Live Activity into minimal iPhone camera pill
+    var liveActivityDismissed by remember { mutableStateOf(false) }
+
+    val hasLiveActivity = (mediaState.isPlaying || pomodoroState.isRunning) && !liveActivityDismissed
 
     val targetWidth by animateDpAsState(
-        targetValue = if (isExpanded) 348.dp else if (pomodoroState.isRunning) 240.dp else 204.dp,
+        targetValue = when {
+            isExpanded -> 348.dp
+            hasLiveActivity -> 216.dp
+            else -> 118.dp
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMediumLow,
@@ -106,7 +118,12 @@ fun DynamicIslandOverlay(
     )
 
     val targetHeight by animateDpAsState(
-        targetValue = if (isExpanded) 344.dp else 36.dp,
+        targetValue = when {
+            isExpanded && activeTab == IslandTab.MUSIC -> 236.dp
+            isExpanded -> 334.dp
+            hasLiveActivity -> 36.dp
+            else -> 32.dp
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMediumLow,
@@ -115,37 +132,53 @@ fun DynamicIslandOverlay(
     )
 
     val targetCorner by animateDpAsState(
-        targetValue = if (isExpanded) 28.dp else 20.dp,
+        targetValue = if (isExpanded) 34.dp else 20.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "islandCorner",
     )
-
-    val accentColor = Color(mediaState.accentColor)
 
     Box(
         modifier = Modifier
             .width(targetWidth)
             .height(targetHeight)
             .clip(RoundedCornerShape(targetCorner))
-            .background(
-                Brush.verticalGradient(
-                    colors = if (isExpanded) {
-                        listOf(
-                            accentColor.copy(alpha = 0.22f),
-                            Color(0xFF101014),
-                            Color(0xFF0A0A0D),
-                        )
-                    } else {
-                        listOf(Color(0xFF050507), Color(0xFF050507))
-                    }
-                )
-            )
+            .background(if (isExpanded) Color(0xFF060608) else Color(0xFF000000))
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = if (isExpanded) 0.14f else 0.12f),
+                color = Color.White.copy(alpha = if (isExpanded) 0.12f else 0.08f),
                 shape = RoundedCornerShape(targetCorner),
             )
-            .clickable(enabled = !isExpanded) { onExpandedChange(true) }
+            .pointerInput(isExpanded, liveActivityDismissed) {
+                var totalDx = 0f
+                var totalDy = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        totalDx = 0f
+                        totalDy = 0f
+                    },
+                    onDragEnd = {
+                        if (!isExpanded) {
+                            if (totalDy < -36f && abs(totalDy) > abs(totalDx)) {
+                                // Swipe up -> Hide Dynamic Island (Game Mode)
+                                onManualHide()
+                            } else if (abs(totalDx) > 42f && abs(totalDx) > abs(totalDy)) {
+                                // Swipe left/right -> Toggle minimal iPhone pill vs Live Activity
+                                liveActivityDismissed = !liveActivityDismissed
+                            }
+                        } else if (totalDy < -60f && abs(totalDy) > abs(totalDx)) {
+                            onExpandedChange(false)
+                        }
+                    },
+                    onDrag = { _, dragAmount ->
+                        totalDx += dragAmount.x
+                        totalDy += dragAmount.y
+                    },
+                )
+            }
+            .clickable(enabled = !isExpanded) {
+                liveActivityDismissed = false
+                onExpandedChange(true)
+            }
     ) {
         AnimatedContent(
             targetState = isExpanded,
@@ -153,7 +186,14 @@ fun DynamicIslandOverlay(
             label = "islandContent",
         ) { expanded ->
             if (!expanded) {
-                IdleNotchContent(mediaState = mediaState, pomodoroState = pomodoroState)
+                if (hasLiveActivity) {
+                    CompactLiveActivityContent(
+                        mediaState = mediaState,
+                        pomodoroState = pomodoroState,
+                    )
+                } else {
+                    MinimalIphonePill()
+                }
             } else {
                 ExpandedIslandContent(
                     mediaState = mediaState,
@@ -161,14 +201,36 @@ fun DynamicIslandOverlay(
                     coreBridge = coreBridge,
                     onTabSelect = { activeTab = it },
                     onCollapse = { onExpandedChange(false) },
+                    onManualHide = onManualHide,
                 )
             }
         }
     }
 }
 
+/** State 1 (Top iPhone image): Pure minimal black cutout pill */
 @Composable
-private fun IdleNotchContent(
+private fun MinimalIphonePill() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        // Subtle camera-lens reflection dot on right like iPhone Dynamic Island
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF10131C))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+        )
+    }
+}
+
+/** State 2 (Middle iPhone image): Compact Live Activity with left badge/art + right multi-bar waveform */
+@Composable
+private fun CompactLiveActivityContent(
     mediaState: MediaPlaybackState,
     pomodoroState: PomodoroState,
 ) {
@@ -179,101 +241,99 @@ private fun IdleNotchContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Left: Mini Album Art
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFF1E1E24)),
-            contentAlignment = Alignment.Center,
-        ) {
-            val art = mediaState.albumArt
-            if (art != null) {
-                Image(
-                    bitmap = art.asImageBitmap(),
-                    contentDescription = mediaState.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+        if (pomodoroState.isRunning) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
                 Icon(
-                    imageVector = Icons.Rounded.MusicNote,
+                    imageVector = Icons.Rounded.Timer,
                     contentDescription = null,
-                    tint = Color(0xFFF59E0B),
-                    modifier = Modifier.size(14.dp),
+                    tint = Color(0xFF4ADE80),
+                    modifier = Modifier.size(15.dp),
                 )
+                Text(
+                    text = PomodoroStateHolder.format(pomodoroState.remainingSeconds),
+                    color = Color(0xFF4ADE80),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF1C1C22)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val art = mediaState.albumArt
+                if (art != null) {
+                    Image(
+                        bitmap = art.asImageBitmap(),
+                        contentDescription = mediaState.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
             }
         }
 
-        // Center: Live Activity Pomodoro countdown when running
-        if (pomodoroState.isRunning) {
-            Text(
-                text = PomodoroStateHolder.format(pomodoroState.remainingSeconds),
-                color = Color(0xFFFCA5A5),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp,
-            )
-        }
-
-        // Right: 5-Bar Animated Amber Waveform (Apple Dynamic Island style)
-        AnimatedWaveform(isPlaying = mediaState.isPlaying)
+        IphoneSpectrumWaveform(
+            isPlaying = mediaState.isPlaying || pomodoroState.isRunning,
+            accentColor = Color(mediaState.accentColor),
+        )
     }
 }
 
 @Composable
-private fun AnimatedWaveform(isPlaying: Boolean) {
-    val transition = rememberInfiniteTransition(label = "waveform")
-    val bar1 by transition.animateFloat(
-        initialValue = 4f,
-        targetValue = if (isPlaying) 14f else 5f,
-        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "b1",
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 12f,
-        targetValue = if (isPlaying) 5f else 9f,
-        animationSpec = infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "b2",
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 6f,
-        targetValue = if (isPlaying) 16f else 11f,
-        animationSpec = infiniteRepeatable(tween(480, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "b3",
-    )
-    val bar4 by transition.animateFloat(
-        initialValue = 11f,
-        targetValue = if (isPlaying) 4f else 7f,
-        animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "b4",
-    )
-    val bar5 by transition.animateFloat(
-        initialValue = 5f,
-        targetValue = if (isPlaying) 13f else 5f,
-        animationSpec = infiniteRepeatable(tween(450, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "b5",
+private fun IphoneSpectrumWaveform(
+    isPlaying: Boolean,
+    accentColor: Color,
+) {
+    val transition = rememberInfiniteTransition(label = "iphoneSpectrum")
+    val bars = listOf(
+        transition.animateFloat(4f, if (isPlaying) 11f else 4f, infiniteRepeatable(tween(400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s1"),
+        transition.animateFloat(10f, if (isPlaying) 5f else 7f, infiniteRepeatable(tween(320, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s2"),
+        transition.animateFloat(6f, if (isPlaying) 15f else 10f, infiniteRepeatable(tween(460, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s3"),
+        transition.animateFloat(12f, if (isPlaying) 5f else 8f, infiniteRepeatable(tween(350, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s4"),
+        transition.animateFloat(5f, if (isPlaying) 14f else 6f, infiniteRepeatable(tween(430, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s5"),
+        transition.animateFloat(9f, if (isPlaying) 4f else 5f, infiniteRepeatable(tween(370, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s6"),
     )
 
-    val heights = listOf(bar1, bar2, bar3, bar4, bar5)
+    val palette = listOf(
+        Color(0xFF4ADE80),
+        Color(0xFFA3E635),
+        Color(0xFFFACC15),
+        Color(0xFFFB923C),
+        accentColor,
+        Color(0xFFF59E0B),
+    )
+
     Row(
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        heights.forEachIndexed { idx, h ->
+        bars.forEachIndexed { idx, state ->
             Box(
                 modifier = Modifier
-                    .width(2.5.dp)
-                    .height(h.dp)
+                    .width(2.2.dp)
+                    .height(state.value.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (idx % 2 == 0) Color(0xFFF59E0B) else Color(0xFFFB923C)
-                    )
+                    .background(palette[idx % palette.size])
             )
         }
     }
 }
 
+/** State 3 (Bottom iPhone image): Clean Apple Expanded Dynamic Island Card */
 @Composable
 private fun ExpandedIslandContent(
     mediaState: MediaPlaybackState,
@@ -281,13 +341,14 @@ private fun ExpandedIslandContent(
     coreBridge: CoreEngineBridge,
     onTabSelect: (IslandTab) -> Unit,
     onCollapse: () -> Unit,
+    onManualHide: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        // Header: Segmented Tab Switcher + Collapse Button
+        // Minimal top pill bar: Switcher + Hide (Game Mode) + Collapse
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -296,14 +357,14 @@ private fun ExpandedIslandContent(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .padding(3.dp),
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 TabChip("Music", Icons.Rounded.MusicNote, activeTab == IslandTab.MUSIC) {
                     onTabSelect(IslandTab.MUSIC)
                 }
-                TabChip("Notes", Icons.Rounded.StickyNote2, activeTab == IslandTab.NOTES) {
+                TabChip("Notes", Icons.AutoMirrored.Rounded.StickyNote2, activeTab == IslandTab.NOTES) {
                     onTabSelect(IslandTab.NOTES)
                 }
                 TabChip("Apps", Icons.Rounded.Apps, activeTab == IslandTab.APPS) {
@@ -311,26 +372,42 @@ private fun ExpandedIslandContent(
                 }
             }
 
-            IconButton(
-                onClick = onCollapse,
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f)),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "Ciutkan ke Dynamic Island",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                    onClick = onManualHide,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = "Sembunyikan (Mode Game)",
+                        tint = Color(0xFFA1A1AA),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onCollapse,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Ciutkan ke Dynamic Island",
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         when (activeTab) {
-            IslandTab.MUSIC -> MusicTabView(mediaState = mediaState)
+            IslandTab.MUSIC -> IphoneMusicExpandedView(mediaState = mediaState)
             IslandTab.NOTES -> NotesTabView(coreBridge = coreBridge)
             IslandTab.APPS -> MiniAppsDockView(
                 coreBridge = coreBridge,
@@ -351,35 +428,40 @@ private fun TabChip(
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) Color.White else Color(0xFFA1A1AA),
-            modifier = Modifier.size(13.dp),
+            tint = if (selected) Color.White else Color(0xFF9CA3AF),
+            modifier = Modifier.size(12.dp),
         )
         Text(
             text = label,
-            color = if (selected) Color.White else Color(0xFFA1A1AA),
-            fontSize = 11.sp,
+            color = if (selected) Color.White else Color(0xFF9CA3AF),
+            fontSize = 10.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
 }
 
+/** Authentic iPhone Expanded Dynamic Island Music Card (matches reference image bottom layer) */
 @Composable
-private fun MusicTabView(mediaState: MediaPlaybackState) {
+private fun IphoneMusicExpandedView(mediaState: MediaPlaybackState) {
     val accent = Color(mediaState.accentColor)
+    val duration = mediaState.durationMs.coerceAtLeast(1L)
+    val fraction = (mediaState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    val remainingMs = (mediaState.durationMs - mediaState.positionMs).coerceAtLeast(0L)
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Album Art + Track Info
+        // Top Row: Square Rounded Album Art + Title/Artist + Subtle Waveform
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -387,9 +469,9 @@ private fun MusicTabView(mediaState: MediaPlaybackState) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1F1F26)),
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1C1C22)),
                 contentAlignment = Alignment.Center,
             ) {
                 val art = mediaState.albumArt
@@ -405,86 +487,85 @@ private fun MusicTabView(mediaState: MediaPlaybackState) {
                         imageVector = Icons.Rounded.MusicNote,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = mediaState.appName,
-                    color = accent,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
                     text = mediaState.title,
                     color = Color.White,
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = mediaState.artist,
-                    color = Color(0xFFA1A1AA),
-                    fontSize = 12.sp,
+                    color = Color(0xFF9E9EA8),
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            IphoneSpectrumWaveform(isPlaying = mediaState.isPlaying, accentColor = accent)
         }
 
-        // Progress Slider
-        val duration = mediaState.durationMs.coerceAtLeast(1L)
-        val fraction = (mediaState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-        Column {
+        // Middle Row: iPhone White Scrubber Bar with Elapsed & -Remaining Time
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = formatMs(mediaState.positionMs),
+                color = Color(0xFF8E8E98),
+                fontSize = 10.5.sp,
+            )
             Slider(
                 value = fraction,
                 onValueChange = { MediaStateHolder.seekTo((it * duration).toLong()) },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
                 ),
-                modifier = Modifier.height(24.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(22.dp),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(formatMs(mediaState.positionMs), color = Color(0xFF8E8E98), fontSize = 10.sp)
-                Text(formatMs(mediaState.durationMs), color = Color(0xFF8E8E98), fontSize = 10.sp)
-            }
+            Text(
+                text = "-${formatMs(remainingMs)}",
+                color = Color(0xFF8E8E98),
+                fontSize = 10.5.sp,
+            )
         }
 
-        // Transport Controls
+        // Bottom Row: Bold White iPhone Transport Controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { MediaStateHolder.previous() }) {
-                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
+                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(30.dp))
             }
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable { MediaStateHolder.togglePlayPause() },
-                contentAlignment = Alignment.Center,
+            IconButton(
+                onClick = { MediaStateHolder.togglePlayPause() },
+                modifier = Modifier.size(44.dp),
             ) {
                 Icon(
                     imageVector = if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = "Play/Pause",
-                    tint = Color.Black,
-                    modifier = Modifier.size(28.dp),
+                    tint = Color.White,
+                    modifier = Modifier.size(36.dp),
                 )
             }
             IconButton(onClick = { MediaStateHolder.next() }) {
-                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(28.dp))
+                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(30.dp))
             }
         }
     }
@@ -499,7 +580,6 @@ private fun NotesTabView(coreBridge: CoreEngineBridge) {
     val current = selectedNote ?: notes.firstOrNull()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Note Header Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -666,7 +746,7 @@ private fun MiniAppsDockView(
                             activeApp = ActiveMiniApp.LAN_SYNC
                         }
                         MiniAppTile("Spotify", Color(0xFF10B981), Icons.Rounded.MusicNote, Modifier.weight(1f), onOpenMusic)
-                        MiniAppTile("Notes", Color(0xFFA78BFA), Icons.Rounded.StickyNote2, Modifier.weight(1f), onOpenNotes)
+                        MiniAppTile("Notes", Color(0xFFA78BFA), Icons.AutoMirrored.Rounded.StickyNote2, Modifier.weight(1f), onOpenNotes)
                     }
                 }
 
@@ -679,9 +759,9 @@ private fun MiniAppsDockView(
                 ) {
                     Text(
                         text = if (coreBridge.isRustActive) {
-                            "● Rust Core Engine Aktif (SQLite + Sync + Color)"
+                            "● Rust Core Engine Aktif • Geser atas untuk Hide"
                         } else {
-                            "○ Kotlin Fallback (Build Rust .so untuk native SQLite)"
+                            "○ Kotlin Fallback • Geser atas untuk Hide"
                         },
                         color = if (coreBridge.isRustActive) Color(0xFF34D399) else Color(0xFFFBBF24),
                         fontSize = 10.sp,

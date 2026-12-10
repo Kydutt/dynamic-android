@@ -6,10 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
@@ -29,9 +31,11 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
     companion object {
         private const val CHANNEL_ID = "island_overlay_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val ACTION_TOGGLE_HIDE = "com.islandstudio.android.ACTION_TOGGLE_HIDE"
         const val PREFS_NAME = "island_prefs"
         const val KEY_Y_OFFSET_DP = "y_offset_dp"
         const val KEY_SERVICE_RUNNING = "service_running"
+        const val KEY_AUTO_HIDE_GAME = "auto_hide_game_landscape"
 
         fun start(context: Context) {
             if (!Settings.canDrawOverlays(context)) return
@@ -57,6 +61,7 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private val isExpandedState = mutableStateOf(false)
+    private var manuallyHidden = false
 
     override fun onCreate() {
         savedStateRegistryController.performAttach()
@@ -73,6 +78,26 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
             .apply()
 
         attachOverlay()
+        applyVisibilityForOrientation(resources.configuration.orientation)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        if (intent?.action == ACTION_TOGGLE_HIDE) {
+            manuallyHidden = !manuallyHidden
+            if (manuallyHidden) {
+                isExpandedState.value = false
+                updateWindowFocusable(false)
+            }
+            applyVisibilityForOrientation(resources.configuration.orientation)
+            updateNotification()
+        }
+        return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyVisibilityForOrientation(newConfig.orientation)
     }
 
     override fun onDestroy() {
@@ -85,6 +110,22 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
             .edit()
             .putBoolean(KEY_SERVICE_RUNNING, false)
             .apply()
+    }
+
+    private fun isAutoHideLandscapeEnabled(): Boolean {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_HIDE_GAME, true)
+    }
+
+    private fun applyVisibilityForOrientation(orientation: Int) {
+        val view = overlayView ?: return
+        val inLandscapeGame = orientation == Configuration.ORIENTATION_LANDSCAPE && isAutoHideLandscapeEnabled()
+        val shouldHide = manuallyHidden || inLandscapeGame
+        if (shouldHide && isExpandedState.value) {
+            isExpandedState.value = false
+            updateWindowFocusable(false)
+        }
+        view.visibility = if (shouldHide) View.GONE else View.VISIBLE
     }
 
     private fun attachOverlay() {
@@ -129,6 +170,13 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
                         isExpandedState.value = expanded
                         updateWindowFocusable(focusable = expanded)
                     },
+                    onManualHide = {
+                        manuallyHidden = true
+                        isExpandedState.value = false
+                        updateWindowFocusable(false)
+                        applyVisibilityForOrientation(resources.configuration.orientation)
+                        updateNotification()
+                    },
                 )
             }
         }
@@ -153,6 +201,11 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 
+    private fun updateNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.notify(NOTIFICATION_ID, createForegroundNotification())
+    }
+
     private fun createForegroundNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -173,12 +226,25 @@ class IslandOverlayService : LifecycleService(), SavedStateRegistryOwner {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val toggleIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, IslandOverlayService::class.java).apply { action = ACTION_TOGGLE_HIDE },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val actionLabel = if (manuallyHidden) "Tampilkan Dynamic Island" else "Sembunyikan (Mode Game)"
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Island Studio Aktif")
-            .setContentText("Dynamic Island (Music + Quick Notes) berjalan")
+            .setContentTitle(if (manuallyHidden) "Dynamic Island Disembunyikan" else "Island Studio Aktif")
+            .setContentText(
+                if (manuallyHidden) "Ketuk tombol di bawah untuk memunculkan lagi"
+                else "Auto-hide otomatis saat main game (Landscape)"
+            )
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .setContentIntent(openIntent)
+            .addAction(0, actionLabel, toggleIntent)
             .build()
     }
 }
