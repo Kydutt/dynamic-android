@@ -1,0 +1,1 @@
+C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\target\aarch64-linux-android\release\libisland_core.so: C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\src\lib.rs

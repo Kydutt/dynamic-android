@@ -1,0 +1,1 @@
+C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\bindgen-cli\target\debug\island_bindgen.exe: C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\bindgen-cli\src\main.rs

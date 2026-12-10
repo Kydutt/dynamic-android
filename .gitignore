@@ -1,0 +1,18 @@
+# Build outputs & Gradle cache
+**/build/
+.gradle/
+.cxx/
+.externalNativeBuild/
+captures/
+
+# Local config & IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Android binaries (upload via GitHub Releases)
+*.apk
+*.aab
+*.ap_
+*.dex

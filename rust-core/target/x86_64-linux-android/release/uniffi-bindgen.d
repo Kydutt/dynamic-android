@@ -1,0 +1,1 @@
+C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\target\x86_64-linux-android\release\uniffi-bindgen: C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\src\bin\uniffi_bindgen.rs C:\Users\advan\.gemini\antigravity\scratch\island-android\rust-core\src\lib.rs
